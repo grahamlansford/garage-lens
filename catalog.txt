@@ -1,0 +1,572 @@
+# Garage Lens catalog: name | typical garage-sale ask ($) | typical resale value ($)
+# Prices are rough US estimates for used items in fair condition, not live market data.
+# A price of "x" marks something that is not for sale (people, pets, the yard), so it gets no tag.
+
+## not items
+person | x | x
+child | x | x
+dog | x | x
+cat | x | x
+human hand | x | x
+grass lawn | x | x
+concrete driveway | x | x
+garage door | x | x
+brick wall | x | x
+house window | x | x
+folding table with a tablecloth | x | x
+parked car | x | x
+tree | x | x
+sky | x | x
+empty cardboard box | x | x
+price sticker | x | x
+blank wall | x | x
+floor | x | x
+shadow | x | x
+
+## kitchen
+cast iron skillet | 8 | 30
+vintage Griswold cast iron pan | 10 | 90
+enameled Dutch oven | 15 | 60
+Le Creuset Dutch oven | 25 | 150
+stainless steel pot | 4 | 12
+nonstick frying pan | 2 | 6
+copper pot | 8 | 35
+pressure cooker | 10 | 30
+Instant Pot | 20 | 45
+slow cooker crock pot | 8 | 20
+KitchenAid stand mixer | 60 | 180
+hand mixer | 4 | 12
+blender | 8 | 20
+Vitamix blender | 60 | 200
+food processor | 10 | 35
+toaster | 5 | 12
+toaster oven | 10 | 30
+microwave oven | 15 | 40
+coffee maker | 6 | 15
+espresso machine | 25 | 90
+Keurig coffee machine | 10 | 30
+French press | 4 | 12
+electric kettle | 5 | 12
+waffle maker | 6 | 15
+rice cooker | 6 | 18
+air fryer | 15 | 40
+bread machine | 10 | 30
+juicer | 10 | 30
+popcorn maker | 5 | 15
+ice cream maker | 8 | 20
+vintage Pyrex mixing bowl | 5 | 30
+Pyrex casserole dish | 4 | 18
+CorningWare casserole dish | 4 | 20
+glass baking dish | 2 | 6
+mixing bowl | 1 | 4
+cake pan | 1 | 4
+muffin tin | 1 | 4
+cookie sheet | 1 | 3
+rolling pin | 2 | 6
+cutting board | 2 | 6
+kitchen knife set in a block | 8 | 25
+chef's knife | 3 | 15
+silverware set | 5 | 20
+sterling silver flatware | 20 | 150
+serving platter | 3 | 10
+dinner plates set | 8 | 25
+china dinnerware set | 20 | 80
+Fiestaware plate | 3 | 12
+teapot | 4 | 15
+tea cup and saucer | 2 | 8
+coffee mug | 1 | 3
+vintage Fire-King mug | 3 | 18
+drinking glasses | 2 | 6
+crystal wine glasses | 4 | 20
+cut glass crystal bowl | 5 | 20
+Depression glass dish | 4 | 25
+milk glass vase | 3 | 15
+mason jars | 2 | 8
+cookie jar | 4 | 15
+canister set | 5 | 18
+salt and pepper shakers | 2 | 8
+water pitcher | 3 | 8
+thermos | 3 | 10
+Yeti tumbler | 8 | 20
+lunch box | 3 | 12
+vintage metal lunch box | 8 | 45
+tupperware containers | 2 | 6
+spice rack | 3 | 8
+dish rack | 2 | 5
+kitchen scale | 4 | 10
+cookbook | 1 | 4
+apron | 1 | 3
+pots and pans set | 15 | 40
+wok | 4 | 12
+griddle | 6 | 15
+dish towels | 1 | 2
+
+## furniture
+wooden dining chair | 10 | 30
+folding chair | 3 | 8
+office chair | 15 | 40
+Herman Miller office chair | 60 | 300
+armchair | 25 | 70
+recliner chair | 30 | 80
+rocking chair | 20 | 60
+mid-century modern chair | 30 | 150
+bar stool | 8 | 20
+couch sofa | 60 | 200
+leather sofa | 100 | 350
+loveseat | 40 | 120
+futon | 30 | 70
+ottoman | 10 | 30
+coffee table | 20 | 50
+end table | 10 | 30
+side table | 8 | 25
+dining table | 40 | 150
+kitchen table and chairs | 60 | 180
+card table | 8 | 18
+desk | 25 | 70
+writing desk | 30 | 90
+mid-century modern dresser | 75 | 400
+dresser | 40 | 120
+chest of drawers | 35 | 100
+nightstand | 15 | 40
+bookshelf | 15 | 40
+bookcase | 20 | 50
+cabinet | 25 | 70
+china cabinet hutch | 60 | 150
+TV stand | 15 | 35
+filing cabinet | 15 | 35
+wooden chest trunk | 25 | 80
+antique steamer trunk | 40 | 150
+bed frame | 40 | 100
+headboard | 15 | 40
+mattress | 40 | 80
+crib | 30 | 70
+high chair | 10 | 25
+bench | 20 | 50
+patio chair | 8 | 20
+patio table | 25 | 60
+Adirondack chair | 20 | 50
+wicker chair | 15 | 40
+mirror | 8 | 25
+full length mirror | 10 | 25
+coat rack | 8 | 20
+shoe rack | 4 | 10
+storage shelves | 10 | 25
+
+## lamps and decor
+table lamp | 5 | 15
+floor lamp | 10 | 25
+desk lamp | 4 | 12
+vintage brass lamp | 10 | 45
+mid-century lamp | 20 | 90
+Tiffany style stained glass lamp | 25 | 80
+lava lamp | 5 | 15
+chandelier | 20 | 70
+lamp shade | 2 | 5
+candle holder | 1 | 5
+brass candlesticks | 4 | 18
+candles | 1 | 3
+vase | 3 | 10
+ceramic vase | 4 | 15
+art pottery vase | 8 | 45
+glass vase | 2 | 8
+flower pot | 2 | 6
+potted plant | 4 | 10
+artificial flowers | 2 | 5
+picture frame | 1 | 4
+framed painting | 10 | 40
+oil painting on canvas | 15 | 80
+framed print | 5 | 15
+poster | 2 | 6
+wall clock | 5 | 15
+cuckoo clock | 25 | 90
+mantel clock | 15 | 50
+grandfather clock | 100 | 300
+alarm clock | 2 | 6
+figurine | 2 | 8
+Hummel figurine | 5 | 20
+porcelain doll | 5 | 15
+snow globe | 2 | 8
+decorative bowl | 3 | 8
+wooden bowl | 3 | 12
+basket | 2 | 6
+wicker basket | 2 | 8
+throw pillow | 2 | 5
+blanket | 3 | 8
+quilt | 15 | 50
+handmade quilt | 25 | 100
+rug | 15 | 40
+Persian rug | 50 | 250
+curtains | 4 | 10
+Christmas decorations | 2 | 8
+Christmas tree | 15 | 35
+Halloween decorations | 2 | 6
+wreath | 3 | 8
+stained glass panel | 15 | 50
+sculpture | 10 | 40
+brass statue | 8 | 30
+music box | 5 | 20
+jewelry box | 4 | 15
+globe | 8 | 30
+
+## electronics
+flat screen TV | 40 | 90
+old CRT television | 5 | 20
+laptop computer | 80 | 200
+MacBook laptop | 150 | 400
+desktop computer | 40 | 100
+computer monitor | 20 | 50
+iMac computer | 60 | 180
+tablet | 40 | 100
+iPad | 60 | 160
+smartphone | 30 | 100
+iPhone | 60 | 180
+flip phone | 3 | 15
+computer keyboard | 3 | 10
+mechanical keyboard | 15 | 50
+computer mouse | 2 | 6
+printer | 15 | 30
+router | 5 | 15
+external hard drive | 10 | 25
+cables and cords | 1 | 2
+power strip | 1 | 4
+video game console | 40 | 120
+Nintendo Switch | 120 | 200
+PlayStation console | 80 | 180
+Xbox console | 60 | 150
+Nintendo 64 console | 40 | 120
+Super Nintendo console | 50 | 130
+original Nintendo NES console | 40 | 110
+Sega Genesis console | 30 | 80
+Game Boy | 30 | 70
+retro video game cartridge | 5 | 25
+video games | 3 | 10
+game controller | 5 | 18
+VR headset | 80 | 180
+digital camera | 15 | 40
+DSLR camera | 100 | 280
+vintage film camera | 15 | 70
+Polaroid camera | 15 | 60
+camera lens | 30 | 120
+video camcorder | 10 | 30
+GoPro camera | 40 | 100
+binoculars | 10 | 35
+telescope | 30 | 90
+drone | 60 | 150
+speaker | 8 | 25
+Bluetooth speaker | 10 | 30
+Bose speaker | 40 | 120
+headphones | 5 | 20
+noise cancelling headphones | 40 | 120
+record player turntable | 25 | 90
+vintage stereo receiver | 40 | 200
+cassette deck | 15 | 50
+boombox | 15 | 70
+CD player | 5 | 15
+DVD player | 5 | 12
+VCR | 8 | 25
+radio | 5 | 15
+vintage tube radio | 25 | 80
+iPod | 15 | 45
+Walkman | 10 | 50
+calculator | 2 | 6
+graphing calculator | 15 | 40
+typewriter | 25 | 90
+sewing machine | 25 | 70
+vintage Singer sewing machine | 40 | 120
+landline telephone | 2 | 8
+rotary phone | 10 | 35
+TV remote control | 1 | 3
+smart watch | 30 | 80
+Apple Watch | 50 | 120
+e-reader Kindle | 20 | 45
+electric fan | 8 | 18
+space heater | 10 | 25
+air purifier | 15 | 40
+humidifier | 8 | 18
+vacuum cleaner | 20 | 50
+Dyson vacuum | 60 | 150
+robot vacuum | 30 | 80
+clothes iron | 4 | 10
+hair dryer | 4 | 10
+hair straightener | 5 | 15
+electric shaver | 8 | 20
+electric toothbrush | 5 | 15
+
+## media and collectibles
+vinyl records | 3 | 15
+record album collection | 20 | 80
+CDs | 1 | 2
+DVDs | 1 | 2
+VHS tapes | 0.5 | 1
+cassette tapes | 1 | 3
+hardcover book | 1 | 4
+paperback book | 0.5 | 2
+stack of books | 5 | 15
+encyclopedia set | 10 | 20
+vintage children's book | 2 | 12
+comic books | 2 | 10
+magazines | 0.5 | 2
+National Geographic magazines | 1 | 2
+board game | 3 | 12
+vintage board game | 5 | 25
+jigsaw puzzle | 2 | 6
+playing cards | 1 | 3
+trading cards | 5 | 30
+Pokemon cards | 10 | 60
+baseball cards | 5 | 30
+coin collection | 20 | 80
+stamp collection | 10 | 40
+vintage postcards | 2 | 10
+old photographs | 1 | 5
+vintage sign | 20 | 80
+vintage tin sign | 10 | 30
+antique crock | 15 | 60
+old glass bottles | 2 | 10
+vintage Coca-Cola collectible | 10 | 40
+die-cast toy cars | 2 | 8
+model train set | 30 | 120
+action figures | 3 | 15
+vintage Star Wars action figure | 10 | 50
+Barbie doll | 3 | 12
+American Girl doll | 30 | 90
+LEGO set | 15 | 50
+bin of LEGO bricks | 20 | 70
+Hot Wheels cars | 1 | 4
+teddy bear | 2 | 6
+stuffed animals | 1 | 3
+Beanie Babies | 1 | 3
+dollhouse | 20 | 60
+toy kitchen | 15 | 40
+toy truck | 3 | 10
+Fisher-Price toy | 3 | 10
+Nerf gun | 3 | 10
+remote control car | 8 | 25
+baby stroller | 20 | 70
+car seat | 15 | 40
+baby bouncer | 8 | 20
+play yard pack and play | 20 | 45
+baby clothes | 1 | 3
+
+## clothing and accessories
+t-shirt | 1 | 4
+jeans | 3 | 10
+vintage Levi's jeans | 8 | 45
+dress | 4 | 12
+winter coat | 10 | 30
+leather jacket | 15 | 60
+vintage denim jacket | 10 | 45
+sweater | 3 | 10
+suit jacket | 8 | 25
+hoodie | 3 | 10
+band t-shirt | 3 | 20
+sneakers | 5 | 20
+Nike Air Jordan sneakers | 25 | 120
+cowboy boots | 15 | 60
+work boots | 10 | 35
+high heels | 4 | 12
+handbag purse | 5 | 15
+designer handbag | 30 | 200
+Coach purse | 15 | 60
+backpack | 4 | 12
+suitcase | 10 | 25
+duffel bag | 5 | 15
+wallet | 2 | 8
+belt | 1 | 4
+necktie | 1 | 3
+hat | 2 | 6
+baseball cap | 1 | 4
+scarf | 1 | 4
+sunglasses | 2 | 8
+Ray-Ban sunglasses | 15 | 50
+wristwatch | 5 | 20
+vintage wristwatch | 15 | 80
+costume jewelry | 1 | 6
+necklace | 2 | 10
+gold jewelry | 30 | 150
+pearl necklace | 10 | 50
+earrings | 1 | 5
+ring | 3 | 15
+umbrella | 2 | 5
+Halloween costume | 3 | 8
+
+## tools and garage
+cordless drill | 15 | 45
+DeWalt power drill | 25 | 70
+circular saw | 20 | 50
+miter saw | 50 | 120
+table saw | 80 | 200
+jigsaw power tool | 12 | 30
+reciprocating saw | 20 | 50
+angle grinder | 15 | 35
+belt sander | 12 | 30
+orbital sander | 10 | 25
+router woodworking tool | 25 | 60
+nail gun | 30 | 80
+air compressor | 40 | 100
+shop vac | 15 | 35
+pressure washer | 50 | 120
+generator | 150 | 350
+welder | 80 | 200
+toolbox | 10 | 30
+rolling tool chest | 60 | 180
+socket wrench set | 15 | 40
+Snap-on tools | 20 | 100
+Craftsman hand tools | 5 | 20
+wrench | 2 | 6
+hammer | 2 | 6
+screwdrivers | 1 | 4
+pliers | 2 | 6
+hand saw | 3 | 10
+vintage hand plane | 10 | 45
+level | 3 | 10
+tape measure | 1 | 4
+clamps | 2 | 6
+vise | 15 | 40
+workbench | 30 | 70
+extension cord | 2 | 6
+ladder | 20 | 50
+step stool | 5 | 12
+wheelbarrow | 20 | 45
+lawn mower | 40 | 100
+riding lawn mower | 300 | 700
+leaf blower | 20 | 50
+string trimmer weed eater | 20 | 45
+hedge trimmer | 15 | 35
+chainsaw | 50 | 130
+snow blower | 100 | 250
+garden hose | 3 | 8
+garden tools rake shovel | 3 | 8
+pruning shears | 2 | 8
+flower pots planters | 2 | 6
+bird feeder | 3 | 8
+grill | 40 | 100
+Weber grill | 50 | 150
+propane tank | 15 | 25
+cooler | 8 | 20
+Yeti cooler | 80 | 180
+camping tent | 20 | 50
+sleeping bag | 8 | 20
+camping chair | 4 | 10
+lantern | 4 | 12
+vintage Coleman lantern | 10 | 40
+fishing rod | 8 | 25
+fishing reel | 10 | 35
+tackle box | 8 | 25
+car battery charger | 10 | 30
+car jack | 15 | 35
+motor oil | 2 | 4
+paint cans | 1 | 2
+gas can | 4 | 10
+storage bins | 2 | 6
+
+## sports and outdoors
+bicycle | 40 | 120
+mountain bike | 60 | 200
+road bike | 80 | 300
+kids bike | 15 | 35
+BMX bike | 30 | 80
+tricycle | 8 | 20
+bike helmet | 5 | 12
+scooter | 8 | 20
+electric scooter | 80 | 180
+skateboard | 10 | 30
+longboard | 20 | 50
+roller skates | 8 | 25
+ice skates | 8 | 20
+golf clubs set | 40 | 100
+golf club | 5 | 20
+golf bag | 10 | 25
+golf balls | 1 | 4
+tennis racket | 5 | 15
+baseball bat | 5 | 15
+baseball glove | 5 | 20
+football | 2 | 6
+basketball | 3 | 8
+soccer ball | 2 | 6
+volleyball | 2 | 6
+hockey stick | 5 | 15
+lacrosse stick | 10 | 25
+skis | 20 | 60
+snowboard | 40 | 100
+snowshoes | 15 | 40
+sled | 5 | 12
+kayak | 150 | 350
+paddle | 10 | 25
+life jacket | 5 | 12
+surfboard | 80 | 200
+wetsuit | 15 | 40
+dumbbells | 10 | 30
+kettlebell | 8 | 25
+weight plates | 15 | 40
+weight bench | 30 | 70
+exercise bike | 50 | 120
+Peloton bike | 400 | 800
+treadmill | 80 | 200
+rowing machine | 60 | 150
+yoga mat | 3 | 8
+punching bag | 20 | 50
+basketball hoop | 30 | 70
+trampoline | 50 | 120
+pool table | 150 | 400
+dartboard | 8 | 20
+ping pong paddles | 2 | 6
+foosball table | 40 | 100
+horse saddle | 80 | 250
+compound bow | 60 | 180
+gun safe | 150 | 400
+
+## music
+acoustic guitar | 40 | 120
+electric guitar | 60 | 200
+Fender guitar | 150 | 450
+Gibson guitar | 300 | 1000
+bass guitar | 60 | 180
+guitar amplifier | 40 | 120
+ukulele | 15 | 40
+violin | 40 | 120
+banjo | 50 | 150
+mandolin | 40 | 120
+keyboard piano | 30 | 80
+upright piano | 50 | 200
+drum set | 100 | 250
+snare drum | 25 | 60
+trumpet | 60 | 150
+saxophone | 150 | 400
+clarinet | 40 | 100
+flute | 40 | 120
+trombone | 60 | 150
+harmonica | 3 | 15
+accordion | 50 | 150
+microphone | 10 | 40
+DJ controller | 60 | 150
+sheet music | 0.5 | 2
+
+## household
+sewing supplies | 2 | 6
+yarn | 1 | 4
+craft supplies | 2 | 6
+fabric | 2 | 6
+towels | 1 | 3
+bed sheets | 2 | 5
+comforter | 5 | 15
+pillows | 1 | 3
+laundry basket | 2 | 5
+hangers | 0.5 | 2
+trash can | 3 | 8
+cleaning supplies | 1 | 3
+mop and bucket | 3 | 8
+broom | 2 | 5
+fire extinguisher | 5 | 12
+safe lockbox | 20 | 50
+first aid kit | 3 | 8
+bathroom scale | 4 | 10
+shower caddy | 2 | 4
+office supplies | 1 | 3
+desk organizer | 2 | 5
+paper shredder | 8 | 20
+whiteboard | 4 | 10
+pet crate | 15 | 35
+dog bed | 5 | 12
+fish tank aquarium | 15 | 40
+bird cage | 10 | 25
+pet carrier | 8 | 18

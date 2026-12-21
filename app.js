@@ -1,31 +1,23 @@
-// Garage Lens: on-device object detection (SSD-Lite MobileNet v2, COCO) + price estimates.
+// Garage Lens
+// 1. Find: SSD-Lite MobileNet v2 (TF.js, WebGL) proposes where objects are, ignoring its own 80-class guess.
+// 2. Recognize: MobileCLIP-S0 (ONNX Runtime Web) embeds each object crop; the nearest of 547 catalog items wins.
+// 3. Price: each catalog item carries a typical garage-sale ask and resale value.
+// Everything runs on the phone. No generative AI.
 {
 const $ = id => document.getElementById(id);
 const video = $('video'), still = $('still'), fx = $('fx'), ctx = fx.getContext('2d');
-const REGIONS = 1917; // candidate boxes the detector scores on every pass
+const REGIONS = 1917;           // candidate boxes the finder scores on every pass
+const SIZES = { weights: 12023104, recognizer: 22866566, runtime: 11905541, catalog: 1120256 };
 
-// COCO class id -> [label, typical garage-sale ask $, typical resale value $]
-// Only things people sell at garage sales get a tag; people, pets, food and street objects are ignored.
-const PRICE = {
-  2:['Bicycle',40,130], 4:['Motorbike',900,1700], 9:['Boat',350,800], 15:['Bench',25,60],
-  27:['Backpack',5,18], 28:['Umbrella',2,8], 31:['Handbag',6,35], 32:['Tie',1,5], 33:['Suitcase',10,40],
-  34:['Frisbee',1,4], 35:['Skis',15,70], 36:['Snowboard',30,120], 37:['Ball',2,6], 38:['Kite',3,10],
-  39:['Baseball bat',5,22], 40:['Baseball glove',5,30], 41:['Skateboard',10,45], 42:['Surfboard',60,220],
-  43:['Tennis racket',5,28], 44:['Bottle',1,3], 46:['Wine glass',1,4], 47:['Mug',1,5], 48:['Fork',0.5,2],
-  49:['Knife',1,6], 50:['Spoon',0.5,2], 51:['Bowl',2,12], 62:['Chair',10,50], 63:['Couch',60,260],
-  64:['Potted plant',5,16], 65:['Bed frame',50,160], 67:['Table',40,190], 72:['TV',25,80],
-  73:['Laptop',60,240], 74:['Mouse',3,12], 75:['Remote',1,4], 76:['Keyboard',5,28], 77:['Phone',20,95],
-  78:['Microwave',15,45], 79:['Oven',80,220], 80:['Toaster',5,20], 81:['Sink',20,65],
-  82:['Refrigerator',100,320], 84:['Book',1,4], 85:['Clock',5,38], 86:['Vase',3,28], 87:['Scissors',1,5],
-  88:['Teddy bear',2,12], 89:['Hair dryer',4,16]
-};
 const NICE = [0.25,0.5,1,2,3,4,5,6,8,10,12,15,20,25,30,35,40,45,50,60,75,80,100,120,125,150,175,200,225,250,300,350,400,450,500,600,700,750,800,900,1000,1200,1500,1800,2000,2500];
 const nice = v => NICE.reduce((a,b) => Math.abs(b-v) < Math.abs(a-v) ? b : a);
-const money = v => v < 1 ? (v*100|0) + '¢' : '$' + (v >= 1000 ? (v/1000).toFixed(v % 1000 ? 1 : 0) + 'k' : Math.round(v));
+const money = v => v < 1 ? Math.round(v*100) + '¢' : '$' + (v >= 1000 ? (v/1000).toFixed(v % 1000 ? 1 : 0) + 'k' : Math.round(v));
 const clamp = (v,a=0,b=1) => Math.max(a, Math.min(b, v));
 const lerp = (a,b,t) => a + (b-a)*t;
 const smooth = (a,b,x) => { const t = clamp((x-a)/(b-a)); return t*t*(3-2*t); };
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 
 // value score: 0 = faint white (worth little), 1 = bright red (valuable AND underpriced)
 function score(ask, worth) {
@@ -35,12 +27,10 @@ function score(ask, worth) {
 }
 
 // ---- state ----
-let model = null, stream = null, mode = 'idle', frozen = false, running = false;
+let finder = null, recog = null, CAT = null, EMB = null;
+let stream = null, mode = 'idle', frozen = false, running = false;
 let src = null;         // {el, w, h, fit:'cover'|'contain'}
-let tracks = [], nextId = 1, scanTimes = [], scanGap = 60, lastRate = 0, sheetTrack = null, sheetAuto = false;
-let sample = null, canAI = false;
-const sampler = document.createElement('canvas'); sampler.width = sampler.height = 6;
-const sctx = sampler.getContext('2d', { willReadFrequently: true });
+let tracks = [], nextId = 1, scanTimes = [], idTimes = [], scanGap = 60, lastRate = 0, sheetTrack = null, sheetAuto = false;
 
 // ---- start screen illustration ----
 const DEMO = [
@@ -52,30 +42,69 @@ $('demo').innerHTML = DEMO.map(d => `
   <div class="ring r${d.c}" style="left:${d.x}%;top:${d.y}%;width:${d.s}%;aspect-ratio:1"></div>
   <div class="tag t${d.c}" style="left:${d.x}%;top:calc(${d.y}% - ${(d.s/2/0.82).toFixed(2)}% - 8px)">${d.p}${d.w ? `<small>${d.w}</small>` : ''}</div>`).join('');
 
-// ---- model ----
+// ---- loading ----
 const step = (txt, pct) => { $('loadTxt').textContent = txt; if (pct != null) $('loadBar').style.width = Math.min(100, pct).toFixed(0) + '%'; };
 const nextTick = () => new Promise(r => setTimeout(r, 0));
+const TOTAL = Object.values(SIZES).reduce((a,b) => a + b, 0);
+let doneBytes = 0;
 
-async function loadModel() {
+// Downloads exactly `size` bytes and stops: some viewers never send the stream's end signal.
+async function fetchBytes(url, size, label) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url} HTTP ${res.status}`);
+  const out = new Uint8Array(size); let got = 0;
+  const show = () => step(`${label} · ${((doneBytes + got)/1e6).toFixed(1)} of ${(TOTAL/1e6).toFixed(0)} MB`, (doneBytes + got)/TOTAL*96);
+  if (res.body && res.body.getReader) {
+    const reader = res.body.getReader();
+    while (got < size) {
+      const r = await Promise.race([reader.read(), sleep(30000).then(() => { throw new Error('download stalled'); })]);
+      if (r.done) break;
+      const v = r.value, n = Math.min(v.length, size - got);
+      out.set(n === v.length ? v : v.subarray(0, n), got); got += n; show();
+    }
+    reader.cancel().catch(() => {});
+  } else { const b = new Uint8Array(await res.arrayBuffer()); got = Math.min(b.length, size); out.set(b.subarray(0, got)); }
+  if (got < size) throw new Error(`${url} cut short`);
+  doneBytes += size;
+  return out;
+}
+
+async function loadAll() {
   $('goLive').disabled = $('goPhoto').disabled = true;
   let stage = 'Starting';
+  doneBytes = 0;
   try {
+    // object finder
     await tf.ready();
     try { await tf.setBackend('webgl'); } catch (e) {}
     if (tf.getBackend() !== 'webgl') await tf.setBackend('cpu');
-    stage = 'Downloading';
-    const artifacts = await loadArtifacts();
-    stage = 'Building';
-    step('Building the model…', 100); await nextTick();
-    model = await tf.loadGraphModel({ load: async () => artifacts });
-    stage = 'Warming up';
-    step('Warming up the GPU…'); await nextTick();
-    try { await warmUp(); }
-    catch (e) {   // some phones refuse the GPU path: fall back to the CPU rather than hang
-      console.warn('GPU warm-up failed, using CPU', e);
-      await tf.setBackend('cpu'); model = await tf.loadGraphModel({ load: async () => artifacts }); await warmUp();
-    }
-    step(`Ready · runs on this phone (${tf.getBackend() === 'webgl' ? 'GPU' : 'CPU'})`, 100);
+    stage = 'Download';
+    const m = await (await fetch('model/model.json')).json();
+    const weightText = await fetchBytes('model/weights.txt', SIZES.weights, 'Downloading object finder');
+    const recogBytes = await fetchBytes('model/recognizer.onnx', SIZES.recognizer, 'Downloading recognizer');
+    const wasm = await fetchBytes('vendor/ort-wasm-simd-threaded.wasm', SIZES.runtime, 'Downloading runtime');
+    const catBytes = await fetchBytes('model/catalog.bin', SIZES.catalog, 'Downloading catalog');
+    CAT = (await (await fetch('model/catalog.json')).json());
+    EMB = new Float32Array(catBytes.buffer);
+
+    stage = 'Finder setup';
+    const weightData = await b64decode(weightText);
+    step('Starting the object finder…', 97); await nextTick();
+    const artifacts = { modelTopology: m.modelTopology, format: m.format, generatedBy: m.generatedBy, convertedBy: m.convertedBy,
+      signature: m.signature, userDefinedMetadata: m.userDefinedMetadata, weightSpecs: m.weightsManifest.flatMap(g => g.weights), weightData };
+    finder = await tf.loadGraphModel({ load: async () => artifacts });
+    try { await warmFinder(); }
+    catch (e) { console.warn('GPU warm-up failed, using CPU', e); await tf.setBackend('cpu'); finder = await tf.loadGraphModel({ load: async () => artifacts }); await warmFinder(); }
+
+    stage = 'Recognizer setup';
+    step('Starting the recognizer…', 98); await nextTick();
+    ort.env.wasm.wasmPaths = new URL('vendor/', location.href).href;
+    ort.env.wasm.wasmBinary = wasm.buffer;
+    ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 2) : 1;
+    recog = await ort.InferenceSession.create(recogBytes, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
+    await embedCanvas(blankCanvas());   // warm up
+
+    step(`Ready · knows ${CAT.items.filter(i => i[1] != null).length} kinds of items · all on this phone`, 100);
     $('goLive').disabled = $('goPhoto').disabled = false;
   } catch (e) {
     console.error(e);
@@ -83,84 +112,51 @@ async function loadModel() {
     $('retry').hidden = false;
   }
 }
-async function warmUp() {
+async function warmFinder() {
   const z = tf.zeros([1,300,300,3], 'int32');
-  const r = await Promise.race([model.executeAsync(z), new Promise((_, no) => setTimeout(() => no(new Error('GPU timed out')), 30000))]);
+  const r = await Promise.race([finder.executeAsync(z), sleep(30000).then(() => { throw new Error('GPU timed out'); })]);
   tf.dispose([z, r]);
 }
-
-// The weights ship as base64 text (float16), so any static host can serve them.
-const WEIGHTS_CHARS = 12023104;   // exact size of model/weights.txt
-async function loadArtifacts() {
-  step('Loading vision model…', 0);
-  const m = await (await fetch('model/model.json', { cache: 'no-cache' })).json();
-  const res = await fetch('model/weights.txt');
-  if (!res.ok) throw new Error('weights HTTP ' + res.status);
-  const want = WEIGHTS_CHARS;
-  const text = new Uint8Array(want); let got = 0;
-  if (res.body && res.body.getReader) {
-    const reader = res.body.getReader();
-    // Stop as soon as every byte is in: some viewers never send the stream's end signal.
-    while (got < want) {
-      const r = await Promise.race([reader.read(), new Promise((_, no) => setTimeout(() => no(new Error('download stalled')), 30000))]);
-      if (r.done) break;
-      const v = r.value, n = Math.min(v.length, want - got);
-      text.set(n === v.length ? v : v.subarray(0, n), got); got += n;
-      step(`Loading vision model · ${(got/1e6).toFixed(1)} of ${(want/1e6).toFixed(1)} MB`, got/want*90);
-    }
-    reader.cancel().catch(() => {});
-  } else {
-    const buf = new Uint8Array(await res.arrayBuffer()); got = Math.min(buf.length, want); text.set(buf.subarray(0, got));
-  }
-  if (got < want) throw new Error(`download cut short (${(got/1e6).toFixed(1)} MB)`);
-  const weightData = await b64decode(text);
-  return { modelTopology: m.modelTopology, format: m.format, generatedBy: m.generatedBy, convertedBy: m.convertedBy,
-           signature: m.signature, userDefinedMetadata: m.userDefinedMetadata,
-           weightSpecs: m.weightsManifest.flatMap(g => g.weights), weightData };
-}
-// base64 bytes -> ArrayBuffer, in slices so the phone never holds a giant string and the screen keeps updating
+// base64 bytes -> ArrayBuffer, in slices so the phone never holds a giant string
 async function b64decode(src) {
   const T = new Uint8Array(256).fill(255);
   'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'.split('').forEach((c, i) => T[c.charCodeAt(0)] = i);
-  let n = src.length; while (n && T[src[n-1]] === 255) n--;            // trailing '=' or newline
+  let n = src.length; while (n && T[src[n-1]] === 255) n--;
   const out = new Uint8Array(Math.floor(n * 3 / 4)); let o = 0, q = 0, acc = 0;
-  const SLICE = 1 << 20;
-  for (let s = 0; s < n; s += SLICE) {
-    const e = Math.min(n, s + SLICE);
+  for (let s = 0; s < n; s += 1 << 20) {
+    const e = Math.min(n, s + (1 << 20));
     for (let i = s; i < e; i++) {
       const v = T[src[i]]; if (v === 255) continue;
       acc = (acc << 6) | v;
       if (++q === 4) { out[o++] = acc >> 16 & 255; out[o++] = acc >> 8 & 255; out[o++] = acc & 255; q = 0; acc = 0; }
     }
-    step(`Preparing model · ${Math.round(e / n * 100)}%`, 90 + e / n * 10);
-    await nextTick();
+    step(`Unpacking object finder · ${Math.round(e / n * 100)}%`, 96); await nextTick();
   }
   if (q === 2) out[o++] = acc >> 4 & 255;
   else if (q === 3) { out[o++] = acc >> 10 & 255; out[o++] = acc >> 2 & 255; }
   return out.buffer.slice(0, o);
 }
 
-// one detector pass over a region of the source; returns boxes in source pixels
+// ---- 1. finder: where are the objects? ----
 async function pass(pix, W, H, rx, ry, rw, rh, minScore) {
   const input = tf.tidy(() => tf.image.cropAndResize(pix.expandDims(0).toFloat(),
       [[ry/H, rx/W, (ry+rh)/H, (rx+rw)/W]], [0], [300,300]).toInt());
-  const out = await model.executeAsync(input);
+  const out = await finder.executeAsync(input);
   input.dispose();
-  const sc = out.find(t => t.shape[t.shape.length-1] !== 4) , bx = out.find(t => t.shape[t.shape.length-1] === 4);
+  const sc = out.find(t => t.shape[t.shape.length-1] !== 4), bx = out.find(t => t.shape[t.shape.length-1] === 4);
   const [mx, am] = tf.tidy(() => { const s = sc.squeeze([0]); return [s.max(1), s.argMax(1)]; });
   const [scores, classes, boxes] = await Promise.all([mx.data(), am.data(), bx.data()]);
   tf.dispose([out, mx, am]);
   const res = [];
   for (let i = 0; i < scores.length; i++) {
     if (scores[i] < minScore) continue;
-    const cls = classes[i] + 1;
-    if (!PRICE[cls]) continue;
+    if (classes[i] === 0 && scores[i] > 0.5) continue;    // clearly a person: skip early
     const y1 = boxes[i*4], x1 = boxes[i*4+1], y2 = boxes[i*4+2], x2 = boxes[i*4+3];
-    res.push({ cls, score: scores[i], box: [rx + x1*rw, ry + y1*rh, (x2-x1)*rw, (y2-y1)*rh] });
+    if ((x2-x1)*(y2-y1) > 0.85) continue;                  // the whole scene, not an object
+    res.push({ score: scores[i], box: [rx + x1*rw, ry + y1*rh, (x2-x1)*rw, (y2-y1)*rh] });
   }
   return res;
 }
-
 function iou(a, b) {
   const x = Math.max(a[0], b[0]), y = Math.max(a[1], b[1]);
   const w = Math.min(a[0]+a[2], b[0]+b[2]) - x, h = Math.min(a[1]+a[3], b[1]+b[3]) - y;
@@ -168,20 +164,18 @@ function iou(a, b) {
   const i = w*h, m = Math.min(a[2]*a[3], b[2]*b[3]);
   return [i / (a[2]*a[3] + b[2]*b[3] - i), i / m];
 }
-function nms(list, max = 30) {
+function nms(list, max = 24) {
   list.sort((a,b) => b.score - a.score);
   const keep = [];
   for (const d of list) {
-    if (d.box[2] < 6 || d.box[3] < 6) continue;
+    if (d.box[2] < 8 || d.box[3] < 8) continue;
     if (keep.some(k => { const [u, c] = iou(k.box, d.box), ar = Math.min(k.box[2]*k.box[3], d.box[2]*d.box[3]) / Math.max(k.box[2]*k.box[3], d.box[2]*d.box[3]);
-      return u > 0.45 || (c > 0.8 && (k.cls === d.cls || ar > 0.35)); })) continue;
+      return u > 0.45 || (c > 0.8 && ar > 0.35); })) continue;
     keep.push(d);
     if (keep.length >= max) break;
   }
   return keep;
 }
-
-// tiled = full frame + overlapping 2x2 tiles, so small items on a crowded table get found
 async function detect(el, W, H, tiled, minScore, view = [0,0,W,H]) {
   const pix = tf.browser.fromPixels(el);
   try {
@@ -193,42 +187,82 @@ async function detect(el, W, H, tiled, minScore, view = [0,0,W,H]) {
   } finally { pix.dispose(); }
 }
 
-// ---- pricing per object (stable for the life of a track) ----
-function priceFor(cls, el, box, W, H) {
-  const [label, ask0, worth0] = PRICE[cls];
-  let seed = cls * 2654435761;
-  try {
-    sctx.drawImage(el, Math.max(0,box[0]), Math.max(0,box[1]), Math.max(2,Math.min(box[2], W-box[0])), Math.max(2,Math.min(box[3], H-box[1])), 0, 0, 6, 6);
-    const d = sctx.getImageData(0,0,6,6).data; let r=0,g=0,b=0;
-    for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i+1]; b += d[i+2]; }
-    seed ^= ((r/36)>>6) | (((g/36)>>6) << 2) | (((b/36)>>6) << 4);
-    seed ^= Math.round(Math.log2(box[2]/box[3] + 0.01) * 2) << 8;
-  } catch (e) {}
-  const rnd = mulberry(seed >>> 0);
-  const ask = nice(ask0 * lerp(0.6, 1.45, rnd()));
-  let worth = worth0 * lerp(0.45, 1.6, rnd());
-  if (rnd() < 0.14) worth *= 2.3;           // the occasional sleeper
-  worth = nice(Math.max(worth, ask * 0.4));
-  return { label, ask, worth, low: nice(worth*0.7), high: nice(worth*1.3), s: score(ask, worth), ai: null };
+// ---- 2. recognizer: what is it? ----
+let recogQueue = Promise.resolve();
+const crop = document.createElement('canvas'); crop.width = crop.height = 256;
+const cctx = crop.getContext('2d', { willReadFrequently: true });
+function blankCanvas() { cctx.fillStyle = '#808080'; cctx.fillRect(0, 0, 256, 256); return crop; }
+function squareAround(box, k) { const [x, y, w, h] = box, s = Math.max(w, h) * k; return [x + w/2 - s/2, y + h/2 - s/2, s, s]; }
+function drawCrop(el, r) {
+  cctx.fillStyle = '#808080'; cctx.fillRect(0, 0, 256, 256);
+  cctx.imageSmoothingQuality = 'high';
+  cctx.drawImage(el, r[0], r[1], r[2], r[3], 0, 0, 256, 256);
+  return crop;
 }
-function mulberry(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+async function embedCanvas(c) {
+  const d = cctx.getImageData(0, 0, 256, 256).data, n = 256*256, x = new Float32Array(3*n);
+  for (let i = 0; i < n; i++) { x[i] = d[i*4] / 255; x[n+i] = d[i*4+1] / 255; x[2*n+i] = d[i*4+2] / 255; }
+  const job = recogQueue.then(() => recog.run({ pixel_values: new ort.Tensor('float32', x, [1, 3, 256, 256]) }));
+  recogQueue = job.catch(() => {});     // one recognition at a time
+  const out = await job;
+  const v = out.image_embeds.data; let s = 0; for (const a of v) s += a*a; s = Math.sqrt(s) || 1;
+  idTimes.push(performance.now());
+  return Float32Array.from(v, a => a / s);
+}
+async function embedBox(el, box, ks = [1.12]) {
+  const acc = new Float32Array(512);
+  for (const k of ks) { const v = await embedCanvas(drawCrop(el, squareAround(box, k))); for (let i = 0; i < 512; i++) acc[i] += v[i]; }
+  return acc;
+}
+// nearest catalog items to an (unnormalized, summed) embedding
+function rank(sum, n = 5) {
+  let s = 0; for (const a of sum) s += a*a; s = Math.sqrt(s) || 1;
+  const N = CAT.items.length, sims = new Float32Array(N);
+  for (let j = 0; j < N; j++) { let d = 0; const o = j*512; for (let i = 0; i < 512; i++) d += EMB[o+i] * sum[i]; sims[j] = d / s; }
+  let mx = -1e9; for (const v of sims) mx = Math.max(mx, v);
+  let z = 0; const p = Array.from(sims, v => { const e = Math.exp(100*(v - mx)); z += e; return e; });
+  return [...p.keys()].sort((a, b) => p[b] - p[a]).slice(0, n).map(j => ({ j, p: p[j] / z }));
+}
+function applyRank(t) {
+  const r = rank(t.emb);
+  t.alts = r; t.pick = t.userPick ?? r[0].j;
+  const [name, ask, worth] = CAT.items[t.pick];
+  t.p = ask == null ? null : { label: cap(name), ask, worth, low: nice(worth*0.65), high: nice(worth*1.4), s: score(ask, worth) };
+  t.conf = t.userPick != null ? 1 : r[0].p;
+  if (sheetTrack === t) fillSheet(t);
+}
+async function identify(t, el, ks) {
+  const v = await embedBox(el, t.target, ks);
+  if (!t.emb) t.emb = v; else for (let i = 0; i < 512; i++) t.emb[i] += v[i];   // vote across looks
+  t.looks = (t.looks || 0) + ks.length; t.idAt = performance.now();
+  applyRank(t);
+}
 
 // ---- tracking ----
-function updateTracks(dets, now, el, W, H) {
+function newTrack(box, now, score, manual = false) {
+  return { id: nextId++, box: box.slice(), target: box, born: now, seen: now, conf: 0, det: score, a: 0, p: undefined, emb: null, looks: 0, idAt: 0, manual };
+}
+function updateTracks(dets, now) {
   const used = new Set();
   for (const d of dets) {
-    let best = null, bi = 0.25;
-    for (const t of tracks) {
-      if (used.has(t) || t.cls !== d.cls) continue;
-      const [u] = iou(t.target, d.box); if (u > bi) { bi = u; best = t; }
-    }
-    if (best) { best.target = d.box; best.seen = now; best.conf = d.score; used.add(best); }
-    else {
-      const t = { id: nextId++, cls: d.cls, box: d.box.slice(), target: d.box, born: now, seen: now, conf: d.score, a: 0,
-                  p: priceFor(d.cls, el, d.box, W, H) };
-      tracks.push(t); used.add(t);
-    }
+    let best = null, bi = 0.3;
+    for (const t of tracks) { if (used.has(t)) continue; const [u] = iou(t.target, d.box); if (u > bi) { bi = u; best = t; } }
+    if (best) {
+      const [, , ow, oh] = best.target, [, , nw, nh] = d.box;
+      if (Math.abs(Math.log((nw*nh) / (ow*oh))) > 0.7) { best.emb = null; best.looks = 0; best.userPick = undefined; }  // changed a lot: look again
+      best.target = d.box; best.seen = now; best.det = d.score; used.add(best);
+    } else { const t = newTrack(d.box, now, d.score); tracks.push(t); used.add(t); }
   }
+}
+// pick the track that most needs a (re)look: unseen first, then the stalest
+function nextToIdentify(now) {
+  let best = null, bestKey = Infinity;
+  for (const t of tracks) {
+    if (now - t.seen > 300 || t.userPick != null) continue;
+    const key = !t.looks ? -1e9 + t.born : (t.looks >= 6 ? Infinity : t.idAt + 1200 * t.looks);
+    if (key < bestKey && (key < now)) { bestKey = key; best = t; }
+  }
+  return best;
 }
 
 // ---- geometry: source px -> screen px ----
@@ -244,6 +278,11 @@ function xf() {
   const s = (src.fit === 'cover' ? Math.max : Math.min)(VW/src.w, VH/src.h);
   return { s, ox: (VW - src.w*s)/2, oy: (VH - src.h*s)/2 };
 }
+function viewOf(W, H, fit) {
+  if (fit !== 'cover') return [0, 0, W, H];
+  const s = Math.max(VW/W, VH/H), vw = Math.min(W, VW/s), vh = Math.min(H, VH/s);
+  return [(W-vw)/2, (H-vh)/2, vw, vh];
+}
 function drawStill() {
   const c = still.getContext('2d'), { s, ox, oy } = xf();
   c.setTransform(DPR,0,0,DPR,0,0); c.fillStyle = '#000'; c.fillRect(0,0,VW,VH);
@@ -258,6 +297,7 @@ function colorOf(s) {
 }
 const rgba = (c, a = c.a) => `rgba(${c.r},${c.g},${c.b},${a})`;
 function pillPath(x, y, w, h) { const r = h/2; ctx.beginPath(); ctx.moveTo(x+r, y); ctx.arcTo(x+w, y, x+w, y+h, r); ctx.arcTo(x+w, y+h, x, y+h, r); ctx.arcTo(x, y+h, x, y, r); ctx.arcTo(x, y, x+w, y, r); ctx.closePath(); }
+const FONT = '-apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,system-ui,sans-serif';
 
 let lastFrame = performance.now(), hits = [];
 function render(now) {
@@ -269,13 +309,15 @@ function render(now) {
   const k = 1 - Math.exp(-dt/70), { s: S, ox, oy } = xf();
   const live = mode === 'live' && !frozen;
   tracks = tracks.filter(t => {
-    const gone = live && now - t.seen > Math.max(450, scanGap*2.5);
+    const gone = live && now - t.seen > (t.manual ? 5000 : Math.max(450, scanGap*2.5));
     t.a = clamp(t.a + (gone ? -dt/260 : dt/180));
     for (let i = 0; i < 4; i++) t.box[i] += (t.target[i] - t.box[i]) * (live ? k : 1);
-    return !(gone && t.a <= 0);
+    return !(gone && t.a <= 0) || t === sheetTrack;
   });
-  const vis = tracks.filter(t => t.a > 0.02).sort((a,b) => a.p.s - b.p.s);
-  const top = vis.length ? vis[vis.length-1] : null;
+  // not-for-sale things (people, pets, the yard) get nothing; not-yet-recognized get a faint ring
+  const vis = tracks.filter(t => t.a > 0.02 && t.p !== null).sort((a,b) => (a.p?.s ?? -1) - (b.p?.s ?? -1));
+  const priced = vis.filter(t => t.p);
+  const top = priced.length ? priced[priced.length-1] : null;
   hits = []; const placed = [];
   const items = vis.map(t => {
     const [bx, by, bw, bh] = t.box;
@@ -283,10 +325,16 @@ function render(now) {
     const r = clamp(Math.sqrt(bw*bh)*S*0.62, 22, Math.min(VW, VH)*0.46);
     return { t, cx, cy, r };
   });
-  // circles first
   for (const { t, cx, cy, r } of items) {
-    const c = colorOf(t.p.s), a = c.a * t.a;
     ctx.save();
+    if (!t.p) {   // still looking
+      ctx.setLineDash([3, 6]); ctx.lineWidth = 1; ctx.strokeStyle = `rgba(255,255,255,${0.35*t.a})`;
+      ctx.lineDashOffset = reduced ? 0 : -now/60;
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI*2); ctx.stroke(); ctx.restore();
+      hits.push({ t, x: cx - 1, y: cy - 1, w: 2, h: 2, cx, cy, r });
+      continue;
+    }
+    const c = colorOf(t.p.s), a = c.a * t.a * (t.conf < 0.3 ? 0.7 : 1);
     if (c.t > 0.35) { ctx.shadowColor = rgba(c, 0.9*t.a); ctx.shadowBlur = lerp(4, 22, c.t); }
     ctx.lineWidth = lerp(1.1, 3, c.t); ctx.strokeStyle = rgba(c, a);
     ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI*2); ctx.stroke();
@@ -297,49 +345,45 @@ function render(now) {
     }
     ctx.restore();
   }
-  // tags, top-scored placed first so they win the best spot
   for (const { t, cx, cy, r } of items.slice().reverse()) {
+    if (!t.p) continue;
     const c = colorOf(t.p.s), hot = c.t > 0.6;
-    const txt = money(t.p.ai ? t.p.ai.ask : t.p.ask);
-    const sub = hot ? 'worth ' + money(t.p.ai ? t.p.ai.worth : t.p.worth) : '';
-    ctx.font = `650 ${hot ? 17 : 15}px -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,system-ui,sans-serif`;
+    const txt = money(t.p.ask), sub = hot ? 'worth ' + money(t.p.worth) : '';
+    ctx.font = `650 ${hot ? 17 : 15}px ${FONT}`;
     const tw = ctx.measureText(txt).width;
-    let sw = 0; if (sub) { ctx.font = '500 13px -apple-system,BlinkMacSystemFont,system-ui,sans-serif'; sw = ctx.measureText(sub).width; }
+    let sw = 0; if (sub) { ctx.font = `500 13px ${FONT}`; sw = ctx.measureText(sub).width; }
     const w = Math.max(tw, sw) + (hot ? 26 : 22), h = sub ? 44 : (hot ? 32 : 28);
     let x = clamp(cx - w/2, 8, VW - w - 8), y = cy - r - 10 - h;
     if (y < topSafe) y = clamp(cy - h/2, topSafe, VH - h - 8);
     for (let n = 0; n < 8; n++) { const hit = placed.find(p => x < p[0]+p[2]+4 && x+w+4 > p[0] && y < p[1]+p[3]+4 && y+h+4 > p[1]); if (!hit) break; y = hit[1] - h - 6; }
     placed.push([x, y, w, h]); hits.push({ t, x, y, w, h, cx, cy, r });
     ctx.save(); ctx.globalAlpha = t.a;
-    // stem
     ctx.strokeStyle = rgba(c, c.a*0.7); ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(clamp(cx, x+h/2, x+w-h/2), y + h); ctx.lineTo(cx, Math.min(cy - r, y + h + 10) ); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(clamp(cx, x+h/2, x+w-h/2), y + h); ctx.lineTo(cx, Math.min(cy - r, y + h + 10)); ctx.stroke();
     pillPath(x, y, w, h);
     if (hot) { ctx.shadowColor = 'rgba(255,45,45,.7)'; ctx.shadowBlur = 18; ctx.fillStyle = rgba(c, 1); ctx.fill(); ctx.shadowBlur = 0; }
     else { ctx.fillStyle = 'rgba(14,14,16,.62)'; ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = rgba(c, Math.max(0.3, c.a)); ctx.stroke(); }
     ctx.fillStyle = hot ? '#fff' : `rgba(255,255,255,${lerp(0.78, 1, c.t*2)})`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.font = `650 ${hot ? 17 : 15}px -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,system-ui,sans-serif`;
+    ctx.font = `650 ${hot ? 17 : 15}px ${FONT}`;
     ctx.fillText(txt, x + w/2, y + (sub ? 15 : h/2 + 0.5));
-    if (sub) { ctx.font = '500 13px -apple-system,BlinkMacSystemFont,system-ui,sans-serif'; ctx.fillStyle = 'rgba(255,255,255,.88)'; ctx.fillText(sub, x + w/2, y + 31); }
-    if (t.p.ai) { ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(x + w - 7, y + 7, 2.5, 0, 7); ctx.fill(); }
+    if (sub) { ctx.font = `500 13px ${FONT}`; ctx.fillStyle = 'rgba(255,255,255,.88)'; ctx.fillText(sub, x + w/2, y + 31); }
     ctx.restore();
   }
-  hud(vis, now);
+  hud(priced, now);
   autoClose(items, now);
   if (sheetTrack) drawZoom();
 }
 
 function hud(vis, now) {
   if (now - lastRate < 250) return; lastRate = now;
-  const ask = vis.reduce((s,t) => s + (t.p.ai ? t.p.ai.ask : t.p.ask), 0), worth = vis.reduce((s,t) => s + (t.p.ai ? t.p.ai.worth : t.p.worth), 0);
+  const ask = vis.reduce((s,t) => s + t.p.ask, 0), worth = vis.reduce((s,t) => s + t.p.worth, 0);
   const steals = vis.filter(t => t.p.s > 0.62).length;
   $('sum').innerHTML = vis.length ? `<b>${vis.length}</b> item${vis.length > 1 ? 's' : ''} · ${money(ask)} asked · <b>${money(worth)}</b> value${steals ? ` · <em>${steals} steal${steals > 1 ? 's' : ''}</em>` : ''}` : 'Looking for items…';
   $('best').disabled = !vis.length;
   if (mode === 'live' && !frozen) {
-    scanTimes = scanTimes.filter(x => now - x < 1000);
-    const fps = scanTimes.length;
-    $('rate').innerHTML = `<b>${fps}</b> scans/s · <b>${(fps*REGIONS/1000).toFixed(1)}k</b> regions/s`;
+    scanTimes = scanTimes.filter(x => now - x < 1000); idTimes = idTimes.filter(x => now - x < 1000);
+    $('rate').innerHTML = `<b>${scanTimes.length}</b> scans/s · <b>${(scanTimes.length*REGIONS/1000).toFixed(1)}k</b> regions/s · <b>${idTimes.length}</b> IDs/s`;
   }
 }
 
@@ -347,7 +391,7 @@ function hud(vis, now) {
 let bigSince = 0, bigId = 0, smallSince = 0;
 function autoClose(items, now) {
   if (mode !== 'live' || frozen) return;
-  const big = items.filter(i => i.t.a > 0.9 && i.r*i.r*Math.PI > VW*VH*0.22).sort((a,b) => b.r - a.r)[0];
+  const big = items.filter(i => i.t.p && i.t.a > 0.9 && i.r*i.r*Math.PI > VW*VH*0.22).sort((a,b) => b.r - a.r)[0];
   if (!sheetTrack) {
     if (big && big.t.id === bigId) { if (now - bigSince > 800) openSheet(big.t, true); }
     else { bigId = big ? big.t.id : 0; bigSince = now; }
@@ -357,7 +401,7 @@ function autoClose(items, now) {
   }
 }
 
-// ---- live loop ----
+// ---- live loop: find every frame, recognize one object per frame ----
 async function liveLoop() {
   if (running) return; running = true;
   try {
@@ -365,15 +409,16 @@ async function liveLoop() {
       if (video.readyState >= 2 && video.videoWidth) {
         const W = video.videoWidth, H = video.videoHeight;
         if (!src || src.el !== video || src.w !== W) src = { el: video, w: W, h: H, fit: 'cover' };
-        // scan only what is on screen: more detail for the part of the frame you can see
-        const s = Math.max(VW/W, VH/H), vw = Math.min(W, VW/s), vh = Math.min(H, VH/s);
-        const { dets } = await detect(video, W, H, false, 0.38, [(W-vw)/2, (H-vh)/2, vw, vh]);
-        const now = performance.now();
+        const { dets } = await detect(video, W, H, false, 0.3, viewOf(W, H, 'cover'));
+        let now = performance.now();
         if (scanTimes.length) scanGap = lerp(scanGap, now - scanTimes[scanTimes.length-1], 0.2);
         scanTimes.push(now);
-        if (mode === 'live' && !frozen) updateTracks(dets, now, video, W, H);
-      } else await new Promise(r => setTimeout(r, 50));
-      await new Promise(r => setTimeout(r, 0));
+        if (mode !== 'live' || frozen) break;
+        updateTracks(dets, now);
+        const t = sheetTrack && sheetTrack.looks < 8 && now - sheetTrack.seen < 300 && sheetTrack.userPick == null ? sheetTrack : nextToIdentify(now);
+        if (t) await identify(t, video, t === sheetTrack ? [1.0, 1.35] : [1.12]);
+      } else await sleep(50);
+      await sleep(0);
     }
   } catch (e) { console.error(e); $('rate').textContent = 'Scanner paused'; }
   running = false;
@@ -395,48 +440,48 @@ async function startLive() {
   $('shutter').setAttribute('aria-label', 'Freeze frame');
   liveLoop();
 }
-
 function enter(m) {
   mode = m; frozen = false; tracks = []; closeSheet();
   document.body.classList.add('run'); document.body.classList.remove('frozen');
   $('start').classList.add('gone');
-  $('note').textContent = m === 'live' ? 'Move closer to any item for a close look.' : 'Tap any tag for a close look.';
+  $('note').textContent = m === 'live' ? 'Move closer for a close look. Tap anything to identify it.' : 'Tap a tag for a close look, or tap anything to identify it.';
 }
 
-// analyze a still (photo or frozen frame) with the tiled, more thorough pass
+// stills (photo or frozen frame): thorough tiled search, then recognize every object with two crops
 async function analyzeStill(el, W, H, fit) {
   src = { el, w: W, h: H, fit }; tracks = []; closeSheet();
   still.classList.add('on'); drawStill();
-  $('rate').textContent = 'Analyzing…'; $('sum').textContent = 'Looking for items…';
-  await new Promise(r => setTimeout(r, 30));
+  $('rate').textContent = 'Finding items…'; $('sum').textContent = 'Looking for items…';
+  await sleep(30);
   const t0 = performance.now();
-  let view = [0, 0, W, H];
-  if (fit === 'cover') { const s = Math.max(VW/W, VH/H), vw = Math.min(W, VW/s), vh = Math.min(H, VH/s); view = [(W-vw)/2, (H-vh)/2, vw, vh]; }
-  const { dets, regions } = await detect(el, W, H, true, 0.33, view);
-  const ms = performance.now() - t0, now = performance.now();
-  for (const d of dets) tracks.push({ id: nextId++, cls: d.cls, box: d.box.slice(), target: d.box, born: now, seen: now, conf: d.score, a: 0, p: priceFor(d.cls, el, d.box, W, H) });
-  $('rate').innerHTML = `<b>${(regions*REGIONS).toLocaleString()}</b> regions · ${Math.round(ms)} ms`;
-  if (!dets.length) $('sum').textContent = 'No sale items found. Try closer.';
+  const { dets, regions } = await detect(el, W, H, true, 0.25, viewOf(W, H, fit));
+  const now = performance.now();
+  for (const d of dets) { const t = newTrack(d.box, now, d.score); t.a = 1; tracks.push(t); }
+  let i = 0;
+  for (const t of tracks.slice()) {
+    if (src.el !== el) return;   // user moved on
+    $('rate').textContent = `Identifying ${++i} of ${dets.length}…`;
+    await identify(t, el, [1.0, 1.3]);
+  }
+  $('rate').innerHTML = `<b>${(regions*REGIONS).toLocaleString()}</b> regions · <b>${dets.length}</b> IDs · ${((performance.now() - t0)/1000).toFixed(1)} s`;
+  if (!tracks.some(t => t.p)) $('sum').textContent = 'No sale items found. Try closer, or tap an item.';
   lastRate = 0;
 }
-
 function freeze() {
   if (mode !== 'live') return;
-  if (frozen) { $('note').textContent = 'Move closer to any item for a close look.'; frozen = false; document.body.classList.remove('frozen'); still.classList.remove('on'); tracks = []; closeSheet(); src = null; $('shutter').setAttribute('aria-label', 'Freeze frame'); liveLoop(); return; }
+  if (frozen) { $('note').textContent = 'Move closer for a close look. Tap anything to identify it.'; frozen = false; document.body.classList.remove('frozen'); still.classList.remove('on'); tracks = []; closeSheet(); src = null; $('shutter').setAttribute('aria-label', 'Freeze frame'); liveLoop(); return; }
   const W = video.videoWidth, H = video.videoHeight; if (!W) return;
   const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').drawImage(video, 0, 0);
   frozen = true; document.body.classList.add('frozen'); $('shutter').setAttribute('aria-label', 'Back to live');
-  $('note').textContent = 'Tap any tag for a close look. Tap the red button to go live.';
-  const waitIdle = async () => { while (running) await new Promise(r => setTimeout(r, 16)); analyzeStill(c, W, H, 'cover'); };
-  waitIdle();
+  $('note').textContent = 'Tap a tag for a close look. Tap the red button to go live.';
+  (async () => { while (running) await sleep(16); analyzeStill(c, W, H, 'cover'); })();
 }
-
 async function openPhoto(file) {
   if (!file) return;
   const url = URL.createObjectURL(file);
   const img = new Image(); img.decoding = 'async';
   try { img.src = url; await img.decode(); } catch (e) { $('msg').textContent = "That photo couldn't be opened."; return; }
-  const m = 1600 / Math.max(img.naturalWidth, img.naturalHeight), sc = Math.min(1, m);
+  const sc = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
   const W = Math.round(img.naturalWidth*sc), H = Math.round(img.naturalHeight*sc);
   const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').drawImage(img, 0, 0, W, H);
   URL.revokeObjectURL(url);
@@ -447,79 +492,72 @@ async function openPhoto(file) {
   analyzeStill(c, W, H, 'contain');
 }
 
+// tap on something the finder missed: identify whatever is under the finger
+async function tapIdentify(x, y) {
+  if (!src || !recog) return;
+  const { s, ox, oy } = xf(), sx = (x - ox) / s, sy = (y - oy) / s;
+  if (sx < 0 || sy < 0 || sx > src.w || sy > src.h) return;
+  const side = Math.min(src.w, src.h) * 0.32, box = [sx - side/2, sy - side/2, side, side];
+  const el = src.el === video ? snapshot() : src.el;
+  const t = newTrack(box, performance.now(), 1, true); t.a = 1; tracks.push(t);
+  openSheet(t);
+  await identify(t, el, [0.75, 1.0, 1.4]);
+  if (t.p === null) { $('sLabel').textContent = 'Not something for sale'; $('sSrc').textContent = `Looks like ${CAT.items[t.pick][0]}. Try tapping right on the item.`; }
+}
+function snapshot() { const c = document.createElement('canvas'); c.width = video.videoWidth; c.height = video.videoHeight; c.getContext('2d').drawImage(video, 0, 0); return c; }
+
 // ---- close-look sheet ----
 function verdict(p) {
-  const ask = p.ai ? p.ai.ask : p.ask, worth = p.ai ? p.ai.worth : p.worth, r = worth / ask;
-  if (worth < 4) return `Not worth much. Grab it for ${money(Math.max(0.25, nice(ask*0.5)))} only if you need it.`;
-  if (r >= 2.5) return `Steal. Pay the ${money(ask)} before someone else does.`;
-  if (r >= 1.5) return `Good deal. Pay it, or try ${money(nice(ask*0.8))}.`;
-  if (r >= 0.9) return `Fair price. Offer ${money(nice(ask*0.7))}.`;
-  return `Overpriced. Offer ${money(nice(worth*0.6))} or walk.`;
+  const r = p.worth / p.ask;
+  if (p.worth < 4) return `Not worth much. Grab it for ${money(Math.max(0.25, nice(p.ask*0.5)))} only if you need it.`;
+  if (r >= 2.5) return `Steal. Pay the ${money(p.ask)} before someone else does.`;
+  if (r >= 1.5) return `Good deal. Pay it, or try ${money(nice(p.ask*0.8))}.`;
+  if (r >= 0.9) return `Fair price. Offer ${money(nice(p.ask*0.7))}.`;
+  return `Overpriced. Offer ${money(nice(p.worth*0.6))} or walk.`;
 }
 function fillSheet(t) {
-  const p = t.p, ai = p.ai;
-  $('sLabel').textContent = ai ? ai.item : p.label;
-  $('sSrc').textContent = ai ? `Claude appraisal · ${ai.confidence || 'medium'} confidence` : `Category estimate · ${Math.round(t.conf*100)}% sure it's a ${p.label.toLowerCase()}`;
-  $('sAsk').textContent = money(ai ? ai.ask : p.ask);
-  $('sWorth').textContent = money(ai ? ai.worth : p.worth);
-  $('sRange').textContent = ai ? `${money(ai.low)} to ${money(ai.high)} resale` : `${money(p.low)} to ${money(p.high)} resale`;
-  $('sWorthBox').classList.toggle('hot', colorOf(p.s).t > 0.6);
-  $('sMark').style.left = (p.s*100).toFixed(1) + '%';
-  $('sVerdict').textContent = ai && ai.verdict ? ai.verdict : verdict(p);
-  const tells = ai && Array.isArray(ai.tells) ? ai.tells.slice(0,3) : [];
-  $('sTells').replaceChildren(...tells.map(x => { const li = document.createElement('li'); li.textContent = String(x); return li; }));
-  const sb = $('sAI'); sb.hidden = !canAI || mode !== 'photo'; sb.classList.remove('busy');
-  sb.textContent = ai ? 'Appraise again' : 'Appraise with Claude';
+  const p = t.p;
+  if (!t.alts) {
+    $('sLabel').textContent = 'Taking a closer look…'; $('sSrc').textContent = 'Recognizing on this phone';
+    for (const id of ['sAsk', 'sWorth']) $(id).textContent = '…';
+    $('sRange').textContent = ''; $('sVerdict').textContent = ''; $('sAlts').replaceChildren(); $('altHead').hidden = true;
+    return;
+  }
+  if (p) {
+    $('sLabel').textContent = p.label;
+    $('sSrc').textContent = t.userPick != null ? 'You picked this' : `${Math.round(t.conf*100)}% match · ${t.looks} look${t.looks > 1 ? 's' : ''} · on-device recognition`;
+    $('sAsk').textContent = money(p.ask);
+    $('sWorth').textContent = money(p.worth);
+    $('sRange').textContent = `${money(p.low)} to ${money(p.high)} resale`;
+    $('sWorthBox').classList.toggle('hot', colorOf(p.s).t > 0.6);
+    $('sMark').style.left = (p.s*100).toFixed(1) + '%';
+    $('sVerdict').textContent = (t.conf < 0.3 && t.userPick == null ? 'Not sure about this one. Pick the right item below. ' : '') + verdict(p);
+  }
+  const alts = t.alts.filter(a => a.j !== t.pick && CAT.items[a.j][1] != null).slice(0, 4);
+  $('altHead').hidden = !alts.length;
+  $('sAlts').replaceChildren(...alts.map(a => {
+    const b = document.createElement('button'), [n, ask, worth] = CAT.items[a.j];
+    b.type = 'button'; b.textContent = `${cap(n)} · ${money(ask)}`; b.title = `worth about ${money(worth)}`;
+    b.addEventListener('click', () => { t.userPick = a.j; applyRank(t); });
+    return b;
+  }));
 }
 function openSheet(t, auto = false) {
   sheetTrack = t; sheetAuto = auto; smallSince = performance.now();
   fillSheet(t);
   $('sheet').classList.toggle('peek', auto); $('sheet').classList.add('on'); $('sheet').setAttribute('aria-hidden', 'false');
   $('scrim').classList.toggle('on', !auto);
+  // a still gets a second, wider look as soon as the card opens
+  if (mode === 'photo' || frozen) if (t.looks && t.looks < 4 && !t.manual) identify(t, src.el, [0.9, 1.6]).catch(() => {});
 }
 function closeSheet() {
-  sheetTrack = null; sheetAuto = false; aiCtl?.abort();
+  sheetTrack = null; sheetAuto = false;
   $('sheet').classList.remove('on'); $('sheet').setAttribute('aria-hidden', 'true'); $('scrim').classList.remove('on');
 }
-function cropRect(t) {
-  const [x, y, w, h] = t.box, side = Math.max(w, h) * 1.18, cx = x + w/2, cy = y + h/2;
-  return [cx - side/2, cy - side/2, side, side];
-}
 function drawZoom() {
-  const z = $('zoom'), c = z.getContext('2d'), [x, y, s] = cropRect(sheetTrack);
+  const z = $('zoom'), c = z.getContext('2d'), [x, y, s] = squareAround(sheetTrack.box, 1.15);
   c.fillStyle = '#111'; c.fillRect(0, 0, z.width, z.height);
   try { c.drawImage(src.el, x, y, s, s, 0, 0, z.width, z.height); } catch (e) {}
-}
-
-// Claude appraisal (only where the host offers it: the Claude viewer, photo mode)
-let aiCtl = null;
-async function appraise() {
-  const t = sheetTrack; if (!t || !sample) return;
-  const sb = $('sAI'); sb.classList.add('busy'); sb.textContent = 'Taking a closer look…';
-  try {
-    const [x, y, s] = cropRect(t), c = document.createElement('canvas'); c.width = c.height = 640;
-    c.getContext('2d').drawImage(src.el, x, y, s, s, 0, 0, 640, 640);
-    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.88));
-    aiCtl = new AbortController();
-    const prompt = `You are an expert garage-sale and resale appraiser in the US. The photo is a close crop of one item at a garage sale. An object detector thinks it is a "${t.p.label}".
-Identify the item as specifically as you can (brand, model, era, material) from what is visible. Then estimate:
-- ask: what a typical garage-sale seller would ask for it, in USD
-- worth: its realistic resale value in USD (eBay sold listings / Facebook Marketplace) in the condition shown
-- low, high: a realistic resale range in USD
-Reply with JSON only: {"item": string (short name, max 5 words), "ask": number, "worth": number, "low": number, "high": number, "confidence": "low"|"medium"|"high", "verdict": string (one short sentence telling the buyer what to pay or offer), "tells": [up to 3 short strings: what to check before buying]}`;
-    const r = await sample.json(prompt, { images: [blob], signal: aiCtl.signal });
-    const num = v => Math.max(0.25, Number(v) || 0);
-    if (!r || !r.item) throw new Error('empty');
-    t.p.ai = { item: String(r.item).slice(0, 60), ask: num(r.ask), worth: num(r.worth), low: num(r.low || r.worth*0.7), high: num(r.high || r.worth*1.3),
-               confidence: ['low','medium','high'].includes(r.confidence) ? r.confidence : 'medium', verdict: r.verdict ? String(r.verdict).slice(0, 200) : '', tells: Array.isArray(r.tells) ? r.tells.map(String) : [] };
-    t.p.s = score(t.p.ai.ask, t.p.ai.worth);
-    if (sheetTrack === t) fillSheet(t);
-  } catch (e) {
-    if (e?.name === 'AbortError') return;
-    if (e?.code === 'not_granted') { canAI = false; sb.hidden = true; return; }
-    sb.classList.remove('busy');
-    sb.textContent = e?.code === 'rate_limited' ? 'Busy right now. Try again in a minute.' : 'Couldn\u2019t appraise. Try again';
-  }
 }
 
 // ---- input ----
@@ -527,18 +565,19 @@ fx.addEventListener('pointerup', e => {
   const x = e.clientX, y = e.clientY;
   const tag = hits.slice().reverse().find(h => x >= h.x-6 && x <= h.x+h.w+6 && y >= h.y-6 && y <= h.y+h.h+6);
   const ring = tag || hits.filter(h => Math.hypot(x-h.cx, y-h.cy) <= h.r).sort((a,b) => a.r - b.r)[0];
-  if (ring) openSheet(ring.t); else if (sheetTrack) closeSheet();
+  if (ring) openSheet(ring.t);
+  else if (sheetTrack) closeSheet();
+  else tapIdentify(x, y);
 });
 $('scrim').addEventListener('click', closeSheet);
 $('sClose').addEventListener('click', closeSheet);
-$('sAI').addEventListener('click', appraise);
 $('goLive').addEventListener('click', startLive);
-$('retry').addEventListener('click', () => { $('retry').hidden = true; loadModel(); });
+$('retry').addEventListener('click', () => { $('retry').hidden = true; loadAll(); });
 $('goPhoto').addEventListener('click', () => $('file').click());
 $('pick').addEventListener('click', () => $('file').click());
 $('file').addEventListener('change', e => { openPhoto(e.target.files[0]); e.target.value = ''; });
 $('shutter').addEventListener('click', () => mode === 'live' ? freeze() : $('file').click());
-$('best').addEventListener('click', () => { const t = tracks.filter(t => t.a > 0.02).sort((a,b) => b.p.s - a.p.s)[0]; if (t) openSheet(t); });
+$('best').addEventListener('click', () => { const t = tracks.filter(t => t.a > 0.02 && t.p).sort((a,b) => b.p.s - a.p.s)[0]; if (t) openSheet(t); });
 let sy = 0;
 $('sheet').addEventListener('touchstart', e => { sy = e.touches[0].clientY; }, { passive: true });
 $('sheet').addEventListener('touchend', e => { if (e.changedTouches[0].clientY - sy > 70 && $('sheet').scrollTop <= 0) closeSheet(); });
@@ -549,14 +588,6 @@ const inFrame = (() => { try { return self !== top; } catch (e) { return true; }
 if (inFrame) { $('goPhoto').classList.add('main'); $('goLive').classList.remove('main'); $('copy').querySelector('.go').prepend($('goPhoto')); }
 resize();
 requestAnimationFrame(render);
-loadModel();
+loadAll();
 if (!inFrame && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
-// Claude appraisals light up only where the host provides them
-(function hookClaude(n) {
-  if (!window.claude?.use) { if (n < 40) setTimeout(() => hookClaude(n + 1), 250); return; }
-  window.claude.use('sample').then(async s => {
-    if (!s) return;
-    try { const lim = await s.limits(); if (lim && lim.images) { sample = s; canAI = true; if (sheetTrack) fillSheet(sheetTrack); } } catch (e) {}
-  }).catch(() => {});
-})(0);
 }
